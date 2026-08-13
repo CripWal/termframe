@@ -293,21 +293,26 @@ impl App {
             env: settings.env.clone(),
         });
 
-        // Replay the recording, snapshotting the surface at interval
-        // boundaries where the screen actually changed. The fingerprint
-        // includes cell colors so highlight/cursor movement (which only
-        // changes attributes, not characters) is captured too.
+        // Replay the recording, snapshotting the surface once per stable
+        // screen. A "stable" screen is reached when the recording pauses for
+        // at least the frame interval, so rapid progressive-render chunks
+        // coalesce into a single frame instead of dozens of blank/partial
+        // ones. The fingerprint includes colors so highlight/cursor movement
+        // (which only changes attributes, not characters) is captured too.
         let mut snapshots: Vec<(f64, Surface)> = Vec::new();
         let mut last_fp: Option<String> = None;
-        let mut last_time = 0.0f64;
-        for event in &cast.events {
+        for (i, event) in cast.events.iter().enumerate() {
             terminal.feed(io::Cursor::new(&event.data[..]), io::sink())?;
-            if event.time - last_time >= interval.as_secs_f64() {
+            let next_time = cast
+                .events
+                .get(i + 1)
+                .map(|e| e.time)
+                .unwrap_or(event.time + 1.0);
+            if next_time - event.time >= interval.as_secs_f64() {
                 let fp = surface_fingerprint(terminal.surface());
                 if last_fp.as_deref() != Some(fp.as_str()) {
                     snapshots.push((event.time, terminal.surface().clone()));
                     last_fp = Some(fp);
-                    last_time = event.time;
                 }
             }
         }
@@ -321,15 +326,19 @@ impl App {
             snapshots.push((0.0, terminal.surface().clone()));
         }
 
-        // Drop leading frames that are essentially empty (app startup before
-        // any real output), so the animation starts with content.
-        while snapshots.len() > 1 {
-            let text = snapshots[0].1.screen_chars_to_string();
-            if text.chars().filter(|c| !c.is_whitespace()).count() < 20 {
-                snapshots.remove(0);
-            } else {
-                break;
-            }
+        // Trim the leading boot frames. ComicMeta prints its wordmark logo
+        // before the real UI renders, so the first snapshots are logo-only
+        // and make the animation look broken when it starts. Drop leading
+        // frames whose content is a small fraction of the largest frame's
+        // content (the logo/partial states), so the animation opens on the
+        // actual interface.
+        // Trim the leading boot frames. ComicMeta prints its wordmark logo
+        // before the real UI renders, so the first snapshots are logo-only
+        // and make the animation look broken when it starts. Drop leading
+        // frames that only fill a handful of lines (the logo), keeping the
+        // animation opens on the actual interface.
+        while snapshots.len() > 1 && non_empty_lines(&snapshots[0].1) < 8 {
+            snapshots.remove(0);
         }
 
         // Frame durations paced by the recorded timing, with idle gaps clamped
@@ -577,6 +586,15 @@ fn surface_fingerprint(surface: &Surface) -> String {
         }
     }
     fp
+}
+
+/// Number of screen lines that contain any non-whitespace content.
+fn non_empty_lines(surface: &Surface) -> usize {
+    surface
+        .screen_chars_to_string()
+        .lines()
+        .filter(|line| line.chars().any(|c| !c.is_whitespace()))
+        .count()
 }
 
 /// Prints the manual page
