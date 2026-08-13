@@ -103,16 +103,16 @@ pub fn assemble_animation(frames: Vec<String>, durations: Vec<f64>) -> Result<St
         let eps = 0.001;
         if *start <= 0.0 {
             out.push_str(&format!(
-                "@keyframes f{i} {{ 0%,{end}% {{ visibility: visible }} {end_plus},100% {{ visibility: hidden }} }}\n",
+                "@keyframes f{i} {{ 0%,{end}% {{ opacity: 1 }} {end_plus}%,100% {{ opacity: 0 }} }}\n",
                 end_plus = end + eps
             ));
         } else if *end >= 100.0 {
             out.push_str(&format!(
-                "@keyframes f{i} {{ 0%,{start}% {{ visibility: hidden }} {start},100% {{ visibility: visible }} }}\n"
+                "@keyframes f{i} {{ 0%,{start}% {{ opacity: 0 }} {start}%,100% {{ opacity: 1 }} }}\n"
             ));
         } else {
             out.push_str(&format!(
-                "@keyframes f{i} {{ 0%,{start}% {{ visibility: hidden }} {start_plus},{end}% {{ visibility: visible }} {end_plus},100% {{ visibility: hidden }} }}\n",
+                "@keyframes f{i} {{ 0%,{start}% {{ opacity: 0 }} {start_plus}%,{end}% {{ opacity: 1 }} {end_plus}%,100% {{ opacity: 0 }} }}\n",
                 start_plus = start + eps,
                 end_plus = end + eps,
             ));
@@ -122,7 +122,7 @@ pub fn assemble_animation(frames: Vec<String>, durations: Vec<f64>) -> Result<St
 
     for (i, frame) in frames.iter().enumerate() {
         out.push_str(&format!(
-            "<g style=\"animation:f{i} {total}s steps(1,end) infinite\">\n"
+            "<g style=\"opacity:0;animation:f{i} {total}s steps(1,end) infinite\">\n"
         ));
         out.push_str(frame);
         out.push_str("\n</g>\n");
