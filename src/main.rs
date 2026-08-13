@@ -3,6 +3,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     io::{self, IsTerminal, stdout},
+    path::Path,
     process,
     rc::Rc,
 };
@@ -21,8 +22,8 @@ use rayon::prelude::*;
 
 // local imports
 use config::{
-    Load, Patch, Settings, app_dirs, load::ItemInfo, theme::ThemeConfig,
-    winstyle::WindowStyleConfig,
+    Load, Patch, Settings, app_dirs, load::ItemInfo, mode::Mode, theme::ThemeConfig,
+    winstyle::{Window, WindowStyleConfig},
 };
 use error::{AppInfoProvider, Result, UsageRequest, UsageResponse};
 use font::FontFile;
@@ -30,11 +31,12 @@ use fontformat::FontFormat;
 use render::{CharSet, CharSetFn, svg::SvgRenderer};
 use term::Terminal;
 use termframe::syntax;
-use termwiz::color::SrgbaTuple;
+use termwiz::{color::SrgbaTuple, surface::Surface};
 use theme::{AdaptiveTheme, Theme};
 
 // private modules
 mod appdirs;
+mod cast;
 mod cli;
 mod command;
 mod config;
@@ -164,6 +166,10 @@ impl App {
 
         let timeout = Some(std::time::Duration::from_secs(opt.timeout));
 
+        if let Some(cast_path) = &opt.cast {
+            return self.render_cast(cast_path, &settings, &opt, theme, window, mode);
+        }
+
         if let Some(command) = &opt.command {
             if opt.show_command {
                 let theme: Option<syntax::Theme> = settings
@@ -258,11 +264,134 @@ impl App {
         Ok(())
     }
 
+    /// Renders an animated SVG from an asciicast recording.
+    ///
+    /// The recording is replayed into a `Terminal` sized to the cast header;
+    /// the surface is snapshotted at each screen change (bounded by the frame
+    /// interval), every frame is rendered with the normal `SvgRenderer`, and
+    /// the results are combined into a CSS-animated SVG paced by the recorded
+    /// timestamps.
+    fn render_cast(
+        &self,
+        cast_path: &str,
+        settings: &Rc<Settings>,
+        opt: &cli::Opt,
+        theme: Rc<Theme>,
+        window: Window,
+        mode: Mode,
+    ) -> Result<()> {
+        use std::io::Write;
+
+        let cast = cast::parse_cast(Path::new(cast_path))?;
+        let interval = std::time::Duration::from_millis(opt.frame_interval.max(1));
+
+        let mut terminal = Terminal::new(term::Options {
+            cols: Some(cast.width),
+            rows: Some(cast.height),
+            background: Some(theme.bg.convert()),
+            foreground: Some(theme.fg.convert()),
+            env: settings.env.clone(),
+        });
+
+        // Replay the recording, snapshotting the surface at interval
+        // boundaries where the screen actually changed. The fingerprint
+        // includes cell colors so highlight/cursor movement (which only
+        // changes attributes, not characters) is captured too.
+        let mut snapshots: Vec<(f64, Surface)> = Vec::new();
+        let mut last_fp: Option<String> = None;
+        let mut last_time = 0.0f64;
+        for event in &cast.events {
+            terminal.feed(io::Cursor::new(&event.data[..]), io::sink())?;
+            if event.time - last_time >= interval.as_secs_f64() {
+                let fp = surface_fingerprint(terminal.surface());
+                if last_fp.as_deref() != Some(fp.as_str()) {
+                    snapshots.push((event.time, terminal.surface().clone()));
+                    last_fp = Some(fp);
+                    last_time = event.time;
+                }
+            }
+        }
+        // Always keep the final screen state.
+        let final_fp = surface_fingerprint(terminal.surface());
+        if last_fp.as_deref() != Some(final_fp.as_str()) {
+            let t = cast.events.last().map(|e| e.time).unwrap_or(0.0);
+            snapshots.push((t, terminal.surface().clone()));
+        }
+        if snapshots.is_empty() {
+            snapshots.push((0.0, terminal.surface().clone()));
+        }
+
+        // Drop leading frames that are essentially empty (app startup before
+        // any real output), so the animation starts with content.
+        while snapshots.len() > 1 {
+            let text = snapshots[0].1.screen_chars_to_string();
+            if text.chars().filter(|c| !c.is_whitespace()).count() < 20 {
+                snapshots.remove(0);
+            } else {
+                break;
+            }
+        }
+
+        // Frame durations paced by the recorded timing, with idle gaps clamped
+        // so long pauses don't dominate; the final frame holds for a short
+        // tail so it is readable before the loop restarts.
+        let max_idle = std::time::Duration::from_millis(opt.max_idle.max(1)).as_secs_f64();
+        let mut durations: Vec<f64> = Vec::with_capacity(snapshots.len());
+        for (i, (t, _)) in snapshots.iter().enumerate() {
+            let next = snapshots
+                .get(i + 1)
+                .map(|(nt, _)| *nt)
+                .unwrap_or(t + 1.0);
+            durations.push((next - t).clamp(0.05, max_idle));
+        }
+
+        // Font options must cover every character across all frames.
+        let all_chars: String = snapshots
+            .iter()
+            .map(|(_, s)| s.screen_chars_to_string())
+            .collect();
+        let font = self.make_font_options(settings, all_chars.chars().filter(|c| *c != '\n'))?;
+
+        let options = render::Options {
+            settings: settings.clone(),
+            font,
+            theme: theme.clone(),
+            window: window.clone(),
+            title: opt
+                .title
+                .clone()
+                .or_else(|| Some(format!("{cast_path} cast"))),
+            mode,
+            background: Some(terminal.background().convert()),
+            foreground: Some(terminal.foreground().convert()),
+        };
+
+        let renderer = SvgRenderer::new(options);
+        let mut frames = Vec::with_capacity(snapshots.len());
+        for (_, surface) in &snapshots {
+            let mut buffer = Vec::new();
+            renderer.render(surface, &mut buffer)?;
+            frames.push(String::from_utf8(buffer)?);
+        }
+
+        let animated = cast::assemble_animation(frames, durations)?;
+
+        let output = opt
+            .output
+            .as_deref()
+            .and_then(|s| (!matches!(s, "-" | "")).then_some(s));
+        if let Some(output) = output {
+            std::fs::write(output, animated)?;
+        } else {
+            stdout().write_all(animated.as_bytes())?;
+        }
+        Ok(())
+    }
+
     /// Creates font options based on the settings and characters
     fn make_font_options<C>(&self, settings: &Settings, chars: C) -> Result<render::FontOptions>
     where
-        C: IntoIterator<Item = char>,
-    {
+        C: IntoIterator<Item = char>,    {
         let mut width: Option<f32> = None;
         let mut ascender: f32 = 0.0;
         let mut descender: f32 = 0.0;
@@ -433,6 +562,21 @@ impl App {
             }
         }
     }
+}
+
+/// A string fingerprint of a terminal surface that includes cell colors, so
+/// screen changes that only move the highlight/cursor are detected.
+fn surface_fingerprint(surface: &Surface) -> String {
+    use std::fmt::Write;
+    let mut fp = String::new();
+    for line in surface.screen_lines() {
+        for x in 0..surface.dimensions().0 {
+            if let Some(cell) = line.get_cell(x) {
+                let _ = write!(fp, "{:?}:{:?}|", cell.str(), cell.attrs().foreground());
+            }
+        }
+    }
+    fp
 }
 
 /// Prints the manual page

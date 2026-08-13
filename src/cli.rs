@@ -215,6 +215,38 @@ pub struct Opt {
     #[arg(long, short = 'o', overrides_with = "output", value_name = "FILE")]
     pub output: Option<String>,
 
+    /// Render an animated SVG from an asciicast recording (asciinema / termsvg
+    /// v2 format) instead of running a command.
+    ///
+    /// The recording is replayed into the same terminal emulator and each
+    /// screen change is rendered with the same window/theme styling, then
+    /// combined into a CSS-animated SVG.
+    #[arg(long, value_name = "FILE", help_heading = "CAST")]
+    pub cast: Option<String>,
+
+    /// Frame capture interval in milliseconds for `--cast`.
+    ///
+    /// Smaller values capture smoother movement but produce larger SVGs.
+    #[arg(
+        long,
+        default_value_t = 80,
+        value_name = "MS",
+        help_heading = "CAST"
+    )]
+    pub frame_interval: u64,
+
+    /// Clamp idle gaps to at most this many milliseconds when pacing `--cast`.
+    ///
+    /// Long pauses (app startup, thinking) are shown briefly instead of
+    /// dominating the animation, like asciinema's `--idle-time-limit`.
+    #[arg(
+        long,
+        default_value_t = 1000,
+        value_name = "MS",
+        help_heading = "CAST"
+    )]
+    pub max_idle: u64,
+
     /// Command timeout.
     #[arg(
         long,
