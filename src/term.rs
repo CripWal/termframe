@@ -18,7 +18,7 @@ use termwiz::{
     color::{ColorAttribute, SrgbaTuple},
     escape::{
         Action, CSI, ControlCode, OneBased, OperatingSystemCommand,
-        csi::{Cursor, Sgr},
+        csi::{Cursor, Edit, EraseInDisplay, EraseInLine, Sgr},
         osc::{ColorOrQuery, DynamicColorNumber},
         parser::Parser,
     },
@@ -715,10 +715,48 @@ impl Terminal {
                     log::debug!("unsupported: CSI::Mode({mode:?})");
                     SEQ_ZERO
                 }
-                CSI::Edit(edit) => {
-                    log::debug!("unsupported: CSI::Edit({edit:?})");
-                    SEQ_ZERO
-                }
+                CSI::Edit(edit) => match edit {
+                    Edit::EraseInDisplay(EraseInDisplay::EraseDisplay) => {
+                        surface.add_change(Change::ClearScreen(Default::default()));
+                        SEQ_ZERO
+                    }
+                    Edit::EraseInDisplay(EraseInDisplay::EraseToEndOfDisplay) => {
+                        surface.add_change(Change::ClearToEndOfScreen(Default::default()));
+                        SEQ_ZERO
+                    }
+                    Edit::EraseInDisplay(EraseInDisplay::EraseToStartOfDisplay) => {
+                        surface.add_change(Change::CursorPosition {
+                            x: Position::Absolute(0),
+                            y: Position::Absolute(0),
+                        });
+                        surface.add_change(Change::ClearToEndOfScreen(Default::default()));
+                        SEQ_ZERO
+                    }
+                    Edit::EraseInLine(EraseInLine::EraseLine) => {
+                        surface.add_change(Change::CursorPosition {
+                            x: Position::Absolute(0),
+                            y: Position::Relative(0),
+                        });
+                        surface.add_change(Change::ClearToEndOfLine(Default::default()));
+                        SEQ_ZERO
+                    }
+                    Edit::EraseInLine(EraseInLine::EraseToEndOfLine) => {
+                        surface.add_change(Change::ClearToEndOfLine(Default::default()));
+                        SEQ_ZERO
+                    }
+                    Edit::EraseInLine(EraseInLine::EraseToStartOfLine) => {
+                        surface.add_change(Change::CursorPosition {
+                            x: Position::Absolute(0),
+                            y: Position::Relative(0),
+                        });
+                        surface.add_change(Change::ClearToEndOfLine(Default::default()));
+                        SEQ_ZERO
+                    }
+                    _ => {
+                        log::debug!("unsupported: CSI::Edit({edit:?})");
+                        SEQ_ZERO
+                    }
+                },
                 CSI::Window(window) => {
                     log::debug!("unsupported: CSI::Window({window:?})");
                     SEQ_ZERO
