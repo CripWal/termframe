@@ -794,3 +794,92 @@ fn test_threaded_writer_reports_broken_pipe() {
         .unwrap();
     assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
 }
+
+fn terminal_with(cols: u16, rows: u16, input: &[u8]) -> Terminal {
+    let mut term = Terminal::new(Options {
+        cols: Some(cols),
+        rows: Some(rows),
+        background: None,
+        foreground: None,
+        env: HashMap::new(),
+    });
+    let mut writer = Vec::new();
+    term.feed(Cursor::new(input), &mut writer).unwrap();
+    term
+}
+
+fn screen_line(term: &Terminal, row: usize) -> String {
+    term.surface()
+        .screen_chars_to_string()
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn test_erase_to_start_of_line_keeps_text_after_cursor() {
+    let term = terminal_with(20, 5, b"ABCDE\x1b[1;3H\x1b[1K");
+    assert_eq!(screen_line(&term, 0), "   DE");
+    assert_eq!(term.surface().cursor_position(), (2, 0));
+}
+
+#[test]
+fn test_erase_to_start_of_line_at_column_zero() {
+    let term = terminal_with(20, 5, b"ABCDE\x1b[1;1H\x1b[1K");
+    assert_eq!(screen_line(&term, 0), " BCDE");
+    assert_eq!(term.surface().cursor_position(), (0, 0));
+}
+
+#[test]
+fn test_erase_to_end_of_line() {
+    let term = terminal_with(20, 5, b"ABCDE\x1b[1;3H\x1b[0K");
+    assert_eq!(screen_line(&term, 0), "AB");
+    assert_eq!(term.surface().cursor_position(), (2, 0));
+}
+
+#[test]
+fn test_erase_whole_line_keeps_cursor() {
+    let term = terminal_with(20, 5, b"ABCDE\x1b[1;3H\x1b[2K");
+    assert_eq!(screen_line(&term, 0), "");
+    assert_eq!(term.surface().cursor_position(), (2, 0));
+}
+
+#[test]
+fn test_erase_to_start_of_display() {
+    let term = terminal_with(20, 5, b"AAA\r\nBBB\r\nCCC\x1b[2;2H\x1b[1J");
+    assert_eq!(screen_line(&term, 0), "");
+    assert_eq!(screen_line(&term, 1), "  B");
+    assert_eq!(screen_line(&term, 2), "CCC");
+    assert_eq!(term.surface().cursor_position(), (1, 1));
+}
+
+#[test]
+fn test_erase_display_keeps_cursor() {
+    let term = terminal_with(20, 5, b"ABC\x1b[1;2H\x1b[2J");
+    assert_eq!(screen_line(&term, 0), "");
+    assert_eq!(term.surface().cursor_position(), (1, 0));
+}
+
+#[test]
+fn test_erase_to_end_of_display() {
+    let term = terminal_with(20, 5, b"AAA\r\nBBB\r\nCCC\x1b[1;1H\x1b[0J");
+    assert_eq!(screen_line(&term, 0), "");
+    assert_eq!(screen_line(&term, 1), "");
+    assert_eq!(screen_line(&term, 2), "");
+    assert_eq!(term.surface().cursor_position(), (0, 0));
+}
+
+#[test]
+fn test_erase_to_start_of_line_preserves_attributes() {
+    let term = terminal_with(20, 5, b"\x1b[31mABCDE\x1b[0m\x1b[1;3H\x1b[1K");
+    assert_eq!(screen_line(&term, 0), "   DE");
+    let lines = term.surface().screen_lines();
+    let cell = lines[0].get_cell(3).unwrap();
+    assert_eq!(
+        cell.attrs().foreground(),
+        ColorAttribute::PaletteIndex(1),
+        "text after the cursor must keep its foreground color"
+    );
+}

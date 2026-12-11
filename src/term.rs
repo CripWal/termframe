@@ -14,11 +14,11 @@ use anyhow::{Context, Result};
 use num_traits::FromPrimitive;
 use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
 use termwiz::{
-    cell::AttributeChange,
+    cell::{AttributeChange, CellAttributes},
     color::{ColorAttribute, SrgbaTuple},
     escape::{
         Action, CSI, ControlCode, OneBased, OperatingSystemCommand,
-        csi::{Cursor, Sgr},
+        csi::{Cursor, Edit, EraseInDisplay, EraseInLine, Sgr},
         osc::{ColorOrQuery, DynamicColorNumber},
         parser::Parser,
     },
@@ -707,10 +707,26 @@ impl Terminal {
                     log::debug!("unsupported: CSI::Mode({mode:?})");
                     SEQ_ZERO
                 }
-                CSI::Edit(edit) => {
-                    log::debug!("unsupported: CSI::Edit({edit:?})");
-                    SEQ_ZERO
-                }
+                CSI::Edit(edit) => match edit {
+                    Edit::EraseInDisplay(EraseInDisplay::EraseDisplay) => erase_display(surface),
+                    Edit::EraseInDisplay(EraseInDisplay::EraseToEndOfDisplay) => {
+                        surface.add_change(Change::ClearToEndOfScreen(Default::default()))
+                    }
+                    Edit::EraseInDisplay(EraseInDisplay::EraseToStartOfDisplay) => {
+                        erase_to_start_of_display(surface)
+                    }
+                    Edit::EraseInLine(EraseInLine::EraseLine) => erase_line(surface),
+                    Edit::EraseInLine(EraseInLine::EraseToEndOfLine) => {
+                        surface.add_change(Change::ClearToEndOfLine(Default::default()))
+                    }
+                    Edit::EraseInLine(EraseInLine::EraseToStartOfLine) => {
+                        erase_to_start_of_line(surface)
+                    }
+                    _ => {
+                        log::debug!("unsupported: CSI::Edit({edit:?})");
+                        SEQ_ZERO
+                    }
+                },
                 CSI::Window(window) => {
                     log::debug!("unsupported: CSI::Window({window:?})");
                     SEQ_ZERO
@@ -1310,6 +1326,102 @@ impl Terminal {
 
         cells[idx].attrs_mut().set_wrapped(true);
     }
+}
+
+/// Erases the whole display without moving the cursor.
+fn erase_display(surface: &mut Surface) -> SequenceNo {
+    let (x, y) = surface.cursor_position();
+    surface.add_change(Change::ClearScreen(Default::default()));
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(x),
+        y: Position::Absolute(y),
+    });
+    SEQ_ZERO
+}
+
+/// Erases the whole current line without moving the cursor.
+fn erase_line(surface: &mut Surface) -> SequenceNo {
+    let (x, y) = surface.cursor_position();
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(0),
+        y: Position::Absolute(y),
+    });
+    surface.add_change(Change::ClearToEndOfLine(Default::default()));
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(x),
+        y: Position::Absolute(y),
+    });
+    SEQ_ZERO
+}
+
+/// Erases from the start of the current line through the cursor.
+///
+/// `termwiz` has no erase-to-start change, so the cells after the cursor are
+/// saved, the line is cleared from the left, and the saved cells are written
+/// back at their original columns.
+fn erase_to_start_of_line(surface: &mut Surface) -> SequenceNo {
+    let (x, y) = surface.cursor_position();
+    let tail = cells_after_cursor(surface);
+
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(0),
+        y: Position::Absolute(y),
+    });
+    surface.add_change(Change::ClearToEndOfLine(Default::default()));
+
+    let mut last_attributes: Option<CellAttributes> = None;
+    for (index, text, attributes) in tail {
+        surface.add_change(Change::CursorPosition {
+            x: Position::Absolute(index),
+            y: Position::Absolute(y),
+        });
+        if last_attributes.as_ref() != Some(&attributes) {
+            surface.add_change(Change::AllAttributes(attributes.clone()));
+            last_attributes = Some(attributes);
+        }
+        surface.add_change(Change::Text(text));
+    }
+
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(x),
+        y: Position::Absolute(y),
+    });
+    SEQ_ZERO
+}
+
+/// Erases from the start of the display through the cursor.
+fn erase_to_start_of_display(surface: &mut Surface) -> SequenceNo {
+    let (x, y) = surface.cursor_position();
+    for row in 0..y {
+        surface.add_change(Change::CursorPosition {
+            x: Position::Absolute(0),
+            y: Position::Absolute(row),
+        });
+        surface.add_change(Change::ClearToEndOfLine(Default::default()));
+    }
+    surface.add_change(Change::CursorPosition {
+        x: Position::Absolute(x),
+        y: Position::Absolute(y),
+    });
+    erase_to_start_of_line(surface);
+    SEQ_ZERO
+}
+
+/// Returns the non-empty cells to the right of the cursor on the current line.
+fn cells_after_cursor(surface: &Surface) -> Vec<(usize, String, CellAttributes)> {
+    let (x, y) = surface.cursor_position();
+    let (width, _) = surface.dimensions();
+    let lines = surface.screen_lines();
+    let Some(line) = lines.get(y) else {
+        return Vec::new();
+    };
+    (x + 1..width)
+        .filter_map(|index| {
+            line.get_cell(index)
+                .map(|cell| (index, cell.str().to_owned(), cell.attrs().clone()))
+        })
+        .filter(|(_, text, _)| !text.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
