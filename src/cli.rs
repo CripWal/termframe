@@ -250,7 +250,7 @@ pub struct Opt {
     /// Clamp pauses between frames to this many milliseconds.
     ///
     /// Long pauses, such as application startup, are shortened instead of
-    /// dominating the animation. The final frame holds for this long.
+    /// dominating the animation.
     #[arg(long, default_value_t = 1000, value_name = "MS", help_heading = "CAST")]
     pub max_idle: u64,
 

@@ -152,10 +152,15 @@ fn frame_durations_do_not_panic_below_minimum_idle() {
 }
 
 #[test]
-fn frame_durations_single_frame_holds_max_idle() {
+fn frame_durations_single_frame_holds_final_frame_time() {
     assert_eq!(
         frame_durations(&[4.0], Duration::from_millis(250)),
-        vec![0.25]
+        vec![0.25],
+        "the final hold is clamped by --max-idle"
+    );
+    assert_eq!(
+        frame_durations(&[4.0], Duration::from_millis(2500)),
+        vec![1.0]
     );
 }
 

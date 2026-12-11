@@ -13,6 +13,9 @@ use termwiz::surface::Surface;
 /// Shortest time a frame is shown, in seconds.
 pub const MIN_FRAME_SECS: f64 = 0.05;
 
+/// How long the final frame is held, in seconds, before the animation loops.
+pub const FINAL_FRAME_SECS: f64 = 1.0;
+
 /// One output event from an asciicast recording.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
@@ -194,14 +197,17 @@ pub fn capture(
 ///
 /// Frames are paced by their recorded timestamps. Pauses longer than
 /// `max_idle` are shortened, and a frame is always shown for at least
-/// [`MIN_FRAME_SECS`]. The final frame holds for `max_idle`.
+/// [`MIN_FRAME_SECS`]. The final frame holds for [`FINAL_FRAME_SECS`].
 pub fn frame_durations(times: &[f64], max_idle: Duration) -> Vec<f64> {
     let max_idle = max_idle.as_secs_f64().max(MIN_FRAME_SECS);
     times
         .iter()
         .enumerate()
         .map(|(index, time)| {
-            let next = times.get(index + 1).copied().unwrap_or(time + max_idle);
+            let next = times
+                .get(index + 1)
+                .copied()
+                .unwrap_or(time + FINAL_FRAME_SECS);
             (next - time).clamp(MIN_FRAME_SECS, max_idle)
         })
         .collect()

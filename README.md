@@ -130,11 +130,11 @@ recording's file name and can be overridden with `--title`.
 | Option | Description |
 | ------ | ----------- |
 | `--frame-interval <MS>` | Minimum pause between output events that marks a stable screen. Shorter pauses are coalesced into one frame. Smaller values capture more intermediate states and produce larger files. Default: `80`. |
-| `--max-idle <MS>` | Clamp pauses between frames to this many milliseconds and hold the final frame for the same time. Default: `1000`. |
+| `--max-idle <MS>` | Clamp pauses between frames to this many milliseconds. Default: `1000`. |
 | `--skip-frames <N>` | Skip the first `N` captured frames, for example a splash screen. Default: `0`. |
 
-The animation loops and shows the final screen when the viewer requests reduced
-motion. Limitations:
+The final frame is held for one second before the animation loops, and the final
+screen is shown when the viewer requests reduced motion. Limitations:
 
 * Only asciicast v2 is supported. Input, marker and resize events are ignored, so
   the recorded terminal size is fixed for the whole animation.
