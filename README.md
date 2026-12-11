@@ -108,6 +108,41 @@ Prebuilt binaries are available for x86-64 and ARM64 on Linux (GNU and musl), ma
     termframe -W 80..200:4@120 -H @40 -o output.svg -- command
     ```
 
+* Render an asciicast recording as an animated SVG
+
+    ```sh
+    termframe --cast recording.cast -o demo.svg
+    ```
+
+## Animated recordings
+
+`--cast` replays an [asciicast v2](https://docs.asciinema.org/manual/asciicast/v2/)
+recording (asciinema, termsvg) instead of running a command. The recording is
+replayed into an internal terminal and each captured screen is rendered with the
+configured font, theme and window style, then combined into one self-contained
+SVG with a CSS animation. The result needs no JavaScript and its text stays
+selectable.
+
+The terminal size comes from the recording header; `--width`, `--height` and a
+command are rejected together with `--cast`. The window title defaults to the
+recording's file name and can be overridden with `--title`.
+
+| Option | Description |
+| ------ | ----------- |
+| `--frame-interval <MS>` | Minimum pause between output events that marks a stable screen. Shorter pauses are coalesced into one frame. Smaller values capture more intermediate states and produce larger files. Default: `80`. |
+| `--max-idle <MS>` | Clamp pauses between frames to this many milliseconds and hold the final frame for the same time. Default: `1000`. |
+| `--skip-frames <N>` | Skip the first `N` captured frames, for example a splash screen. Default: `0`. |
+
+The animation loops and shows the final screen when the viewer requests reduced
+motion. Limitations:
+
+* Only asciicast v2 is supported. Input, marker and resize events are ignored, so
+  the recorded terminal size is fixed for the whole animation.
+* Each frame is a complete rendered SVG. Recordings with many distinct screens
+  produce large files; increase `--frame-interval` to capture fewer frames.
+* Terminal features that the SVG renderer does not support, such as inline
+  images, are not rendered.
+
 > [!NOTE]
 > It is recommended to set proper initial values for commands that may use
 > terminal capabilities to scale their output or interface depending on the terminal size.

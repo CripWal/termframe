@@ -3,6 +3,7 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     io::{self, IsTerminal, stdout},
+    path::Path,
     process,
     rc::Rc,
 };
@@ -21,8 +22,11 @@ use rayon::prelude::*;
 
 // local imports
 use config::{
-    Load, Patch, Settings, app_dirs, load::ItemInfo, theme::ThemeConfig,
-    winstyle::WindowStyleConfig,
+    Load, Patch, Settings, app_dirs,
+    load::ItemInfo,
+    mode::Mode,
+    theme::ThemeConfig,
+    winstyle::{Window, WindowStyleConfig},
 };
 use error::{AppInfoProvider, Result, UsageRequest, UsageResponse};
 use font::FontFile;
@@ -35,6 +39,7 @@ use theme::{AdaptiveTheme, Theme};
 
 // private modules
 mod appdirs;
+mod cast;
 mod cli;
 mod command;
 mod config;
@@ -138,6 +143,10 @@ impl App {
             Rc::new(Theme::from_config(cfg.theme.resolve(mode)))
         };
         let window = WindowStyleConfig::load_hybrid(&settings.window.style)?.window;
+
+        if let Some(path) = &opt.cast {
+            return self.render_cast(path, &settings, &opt, theme, window, mode);
+        }
 
         let mut terminal = Terminal::new(term::Options {
             cols: Some(
@@ -246,6 +255,83 @@ impl App {
         let renderer = SvgRenderer::new(options);
         renderer.render(terminal.surface(), &mut output)?;
 
+        Ok(())
+    }
+
+    /// Renders an animated SVG from an asciicast v2 recording.
+    ///
+    /// The recording is replayed into a terminal sized from the recording
+    /// header. The surface is captured once per stable screen: a screen is
+    /// stable when the recording pauses for at least the frame interval, so
+    /// progressive output coalesces into one frame. Frames are paced by the
+    /// recorded timestamps with idle gaps clamped, then combined into a single
+    /// CSS-animated SVG.
+    fn render_cast(
+        &self,
+        path: &str,
+        settings: &Rc<Settings>,
+        opt: &cli::Opt,
+        theme: Rc<Theme>,
+        window: Window,
+        mode: Mode,
+    ) -> Result<()> {
+        use std::io::Write;
+
+        let path = Path::new(path);
+        let recording = cast::parse_file(path)?;
+        let mut terminal = Terminal::new(term::Options {
+            cols: Some(recording.width),
+            rows: Some(recording.height),
+            background: Some(theme.bg.convert()),
+            foreground: Some(theme.fg.convert()),
+            env: settings.env.clone(),
+        });
+
+        let interval = std::time::Duration::from_millis(opt.frame_interval.max(1));
+        let capture = cast::capture(&mut terminal, &recording, interval, opt.skip_frames)?;
+        let durations = cast::frame_durations(
+            &capture.times,
+            std::time::Duration::from_millis(opt.max_idle),
+        );
+
+        // Font options must cover every character across all frames.
+        let all_chars: String = capture
+            .screens
+            .iter()
+            .map(|surface| surface.screen_chars_to_string())
+            .collect();
+        let font = self.make_font_options(settings, all_chars.chars().filter(|c| *c != '\n'))?;
+
+        let options = render::Options {
+            settings: settings.clone(),
+            font,
+            theme,
+            window,
+            title: opt.title.clone().or_else(|| cast::default_title(path)),
+            mode,
+            background: Some(terminal.background().convert()),
+            foreground: Some(terminal.foreground().convert()),
+        };
+
+        let renderer = SvgRenderer::new(options);
+        let mut frames = Vec::with_capacity(capture.screens.len());
+        for surface in &capture.screens {
+            let mut frame = Vec::new();
+            renderer.render(surface, &mut frame)?;
+            frames.push(String::from_utf8(frame)?);
+        }
+
+        let animated = cast::assemble(&frames, &durations)?;
+
+        let output = opt
+            .output
+            .as_deref()
+            .and_then(|s| (!matches!(s, "-" | "")).then_some(s));
+        if let Some(output) = output {
+            std::fs::write(output, animated)?;
+        } else {
+            stdout().write_all(animated.as_bytes())?;
+        }
         Ok(())
     }
 
