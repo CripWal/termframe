@@ -25,8 +25,8 @@ pub struct Cast {
 /// array per event, `[time, "o", "data"]` for output and `[time, "i", "data"]`
 /// for input. Only output events affect the screen.
 pub fn parse_cast(path: &Path) -> Result<Cast> {
-    let file = std::fs::File::open(path)
-        .with_context(|| format!("error opening {}", path.display()))?;
+    let file =
+        std::fs::File::open(path).with_context(|| format!("error opening {}", path.display()))?;
     let mut lines = std::io::BufReader::new(file).lines();
 
     let header_line = lines.next().context("empty cast file")??;

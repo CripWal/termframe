@@ -22,7 +22,10 @@ use rayon::prelude::*;
 
 // local imports
 use config::{
-    Load, Patch, Settings, app_dirs, load::ItemInfo, mode::Mode, theme::ThemeConfig,
+    Load, Patch, Settings, app_dirs,
+    load::ItemInfo,
+    mode::Mode,
+    theme::ThemeConfig,
     winstyle::{Window, WindowStyleConfig},
 };
 use error::{AppInfoProvider, Result, UsageRequest, UsageResponse};
@@ -347,10 +350,7 @@ impl App {
         let max_idle = std::time::Duration::from_millis(opt.max_idle.max(1)).as_secs_f64();
         let mut durations: Vec<f64> = Vec::with_capacity(snapshots.len());
         for (i, (t, _)) in snapshots.iter().enumerate() {
-            let next = snapshots
-                .get(i + 1)
-                .map(|(nt, _)| *nt)
-                .unwrap_or(t + 1.0);
+            let next = snapshots.get(i + 1).map(|(nt, _)| *nt).unwrap_or(t + 1.0);
             durations.push((next - t).clamp(0.05, max_idle));
         }
 
@@ -400,7 +400,8 @@ impl App {
     /// Creates font options based on the settings and characters
     fn make_font_options<C>(&self, settings: &Settings, chars: C) -> Result<render::FontOptions>
     where
-        C: IntoIterator<Item = char>,    {
+        C: IntoIterator<Item = char>,
+    {
         let mut width: Option<f32> = None;
         let mut ascender: f32 = 0.0;
         let mut descender: f32 = 0.0;

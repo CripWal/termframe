@@ -227,24 +227,14 @@ pub struct Opt {
     /// Frame capture interval in milliseconds for `--cast`.
     ///
     /// Smaller values capture smoother movement but produce larger SVGs.
-    #[arg(
-        long,
-        default_value_t = 80,
-        value_name = "MS",
-        help_heading = "CAST"
-    )]
+    #[arg(long, default_value_t = 80, value_name = "MS", help_heading = "CAST")]
     pub frame_interval: u64,
 
     /// Clamp idle gaps to at most this many milliseconds when pacing `--cast`.
     ///
     /// Long pauses (app startup, thinking) are shown briefly instead of
     /// dominating the animation, like asciinema's `--idle-time-limit`.
-    #[arg(
-        long,
-        default_value_t = 1000,
-        value_name = "MS",
-        help_heading = "CAST"
-    )]
+    #[arg(long, default_value_t = 1000, value_name = "MS", help_heading = "CAST")]
     pub max_idle: u64,
 
     /// Command timeout.
